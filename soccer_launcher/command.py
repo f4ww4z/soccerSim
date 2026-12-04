@@ -74,7 +74,7 @@ def build_command(cfg: LaunchConfig, rcap_root: str | None = None, web_port: int
         n = sum(p.get("team") == "home" for p in cfg.players)
         return ["python3", "docker/z01/z01_match.py", "--players", str(n), "--half-minutes", f"{cfg.half_minutes:g}",
                 "--matches", "1", "--referee", cfg.z01_referee, "--gc-version", cfg.z01_gc_version,
-                "--tag", "launcher"], {}
+                "--tag", "launcher"] + (["--viewer"] if cfg.viewer else []), {}
     if cfg.is_match:
         argv, env = _match_command(cfg, web_port, local_root)
         if cfg.sim_vy_max is not None:

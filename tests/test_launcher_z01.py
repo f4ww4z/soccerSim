@@ -32,9 +32,14 @@ def test_one_vs_one_is_valid():
 def test_build_command():
     argv, env = command.build_command(PRESET)
     assert argv == ["python3", "docker/z01/z01_match.py", "--players", "3", "--half-minutes", "10", "--matches", "1",
-                    "--referee", "soccersim", "--gc-version", "v20", "--tag", "launcher"]
+                    "--referee", "soccersim", "--gc-version", "v20", "--tag", "launcher", "--viewer"]
     assert env == {}
     assert "z01_match.py" in command.render(PRESET)
+
+
+def test_build_command_headless():
+    argv, _ = command.build_command(dataclasses.replace(PRESET, viewer=False))
+    assert "--viewer" not in argv
 
 
 def test_from_dict_round_trip():

@@ -93,7 +93,41 @@ docker/z01/z01.sh record --out /ws/results/z01/manual --duration 120
 docker/z01/z01.sh sim down
 ```
 
-`Z01_GUI=1 docker/z01/z01.sh start` forwards `$DISPLAY` for their MuJoCo window, then use `up` without `--headless`. It renders with software GL, because the NVIDIA container runtime is not installed here.
+## Watching in 3D
+
+`docker/z01/z01.sh start` forwards `$DISPLAY` (and the Xwayland cookie) to the container. `z01_match.py --viewer`, the launcher's "MuJoCo viewer window" switch, or `sim up` without `--headless` opens their MuJoCo window on your screen.
+
+The window renders on the NVIDIA GPU:
+- `start` passes `/dev/nvidia*` and mounts the host driver's GLX/EGL libraries. That is what the NVIDIA container toolkit would do, without installing it and restarting dockerd.
+- Check with `docker/z01/z01.sh exec 'glxinfo -B | grep renderer'`, which should print the RTX card rather than llvmpipe.
+- Their viewer renders uncapped unless `ZL_ROBOT_UI_FPS` is set. Uncapped measured 100% GPU at about 190 W; `start` sets 60 FPS, which measured about 24 W.
+- Overrides, applied at `start`: `Z01_UI_FPS=30`; `Z01_GPU=0` for software GL; `Z01_GUI=0` for no display.
+
+The display settings only apply when the container is created, so after changing them run `docker/z01/z01.sh stop` and then `start`.
+
+## Testing brain changes
+
+Both teams run the brain built in `~/GitHub/Robotedge/zl_robocup_brain_demo`, which is mounted at `/ws/zl_robocup_brain_demo`:
+
+| What to change | Where |
+|---|---|
+| Behaviour trees (role logic, kickoff, free kicks) | `src/brain/behavior_trees/game.xml` and `subtrees/*.xml` |
+| BT node implementations, decisions, the `brain_strategy` JSON | `src/brain/src/brain_tree.cpp`, `brain.cpp`; `include/brain_tree.h` |
+| Parameters (`field_type`, thresholds) | `src/brain/config/config.yaml`; sim overrides in `zl_robocup_sim/configs/brain/sim_profile.yaml` |
+
+The loop:
+```
+# C++ edits only: rebuild just the brain (incremental). XML/YAML edits need nothing: the brain is built with
+# --symlink-install, so install/ points at src/ and the next match picks them up.
+docker/z01/z01.sh exec 'cd /ws/zl_robocup_brain_demo && NO_CUDA_BUILD=1 ./build.sh --packages-select brain'
+python3 docker/z01/z01_match.py --players 3 --half-minutes 3 --matches 3 --viewer --tag mychange
+pixi run python scripts/game_stats.py results/z01/mychange_*.trace.jsonl
+```
+Use a branch in the brain repo for each experiment. A new XML or YAML file, rather than an edit to an existing one, does need the build so that it gets a symlink.
+
+**Limitation.** Both teams use the same brain workspace, so a match tests the change against itself; it does not compare new against old. A/B matches would need a second brain workspace installed for team B. Their inventory has a single `brain_ws` per host, so that means a per-team override. In the meantime, compare runs of the new brain against a baseline taken with the old one.
+
+**Baseline caveat.** With identical brains, home (team A) has won or dominated every match so far: 1-1, 4-0, 2-0, and territory of 0.94 against 0.0 in a 0-0. Away robot_06 sits in "assist" about 92% of the time. Their brain never swaps ends, so A always plays the same direction. Compare changes against this asymmetry, not against an even 50/50.
 
 ## Load
 

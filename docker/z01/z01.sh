@@ -13,7 +13,9 @@
 #   ZL_SIM      zl_robocup_sim checkout       default ~/GitHub/Robotedge/zl_robocup_sim
 #   ZL_BRAIN    zl_robocup_brain_demo checkout default ~/GitHub/Robotedge/zl_robocup_brain_demo
 #   ZL_RUNTIME  extracted zl_robot release    default ~/.cache/zl_robot/1.2.26/x/zl_robot-1.2.26-linux-amd64
-# Z01_GUI=1 forwards $DISPLAY so the MuJoCo window can open (software GL; there is no GPU runtime in docker here).
+# The host display is forwarded when $DISPLAY is set (Z01_GUI=0 to skip): `sim up` without --headless opens their
+# MuJoCo window. With an NVIDIA GPU it renders on it (host driver libs mounted, no container toolkit needed;
+# Z01_GPU=0 falls back to software GL), capped at Z01_UI_FPS (default 60) frames per second.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -73,8 +75,26 @@ case "$cmd" in
     running && { echo "z01: $NAME already running"; exit 0; }
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     gui=()
-    if [ "${Z01_GUI:-0}" = "1" ] && [ -n "${DISPLAY:-}" ]; then
+    if [ "${Z01_GUI:-1}" = "1" ] && [ -n "${DISPLAY:-}" ]; then
+      # their MuJoCo window (only opened when a run is started without --headless). Xwayland needs its cookie.
       gui=(-e "DISPLAY=$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix:ro)
+      if [ -n "${XAUTHORITY:-}" ] && [ -f "$XAUTHORITY" ]; then
+        gui+=(-e XAUTHORITY=/tmp/.Xauthority -v "$XAUTHORITY":/tmp/.Xauthority:ro)
+      fi
+    fi
+    # NVIDIA GL without the container toolkit (installing it means restarting dockerd and every other container):
+    # the device nodes plus the host driver's GLX/EGL libraries, picked by glvnd. This is what the toolkit mounts.
+    if [ "${Z01_GPU:-1}" = "1" ] && [ -e /dev/nvidia0 ]; then
+      lib=/usr/lib/x86_64-linux-gnu
+      gui+=(--device /dev/nvidia0 --device /dev/nvidiactl --device /dev/nvidia-modeset
+            -e LD_LIBRARY_PATH=/usr/lib/nvidia-host -e __GLX_VENDOR_LIBRARY_NAME=nvidia
+            -e __EGL_VENDOR_LIBRARY_FILENAMES=/usr/lib/nvidia-host/10_nvidia.json
+            -e ZL_ROBOT_UI_FPS="${Z01_UI_FPS:-60}")  # their viewer otherwise renders uncapped: 100% GPU, ~190 W
+      for f in "$lib"/libGLX_nvidia.so.0 "$lib"/libEGL_nvidia.so.0 "$lib"/libnvidia-glcore.so.* "$lib"/libnvidia-tls.so.* \
+               "$lib"/libnvidia-eglcore.so.* "$lib"/libnvidia-glsi.so.* "$lib"/libnvidia-glvkspirv.so.* "$lib"/libnvidia-gpucomp.so.* \
+               /usr/share/glvnd/egl_vendor.d/10_nvidia.json; do
+        [ -e "$f" ] && gui+=(-v "$(readlink -f "$f")":/usr/lib/nvidia-host/"$(basename "$f")":ro)
+      done
     fi
     # --init: PID 1 must reap. Without it their stopped processes stay zombies, robocup_sim's process-group liveness
     # check counts them as alive, and the next `up` "reuses" a dead run instead of starting a fresh one.
@@ -85,6 +105,13 @@ case "$cmd" in
       -v "$SOCCERSIM":/ws/soccerSim:ro \
       -v "$SOCCERSIM/results":/ws/results \
       "${gui[@]}" "$IMAGE" >/dev/null
+    # A fresh container has no live runs, but robocup_sim finds runs via runtime/*/state.json and judges them alive by
+    # the PIDs recorded there, which the new container's processes reuse ("several runs alive", or `up` reusing a dead
+    # run). Retire every earlier run rather than `down`, which would signal whatever now holds those PIDs.
+    for s in "$ZL_SIM"/runtime/*/state.json; do
+      [ -f "$s" ] && mv "$s" "$s.retired"
+    done
+    rm -f "$ZL_SIM/runtime/active.json"
     echo "z01: started $NAME" ;;
   build-ws)
     write_inventory
@@ -104,6 +131,6 @@ case "$cmd" in
   exec)  in_ctr "$*" ;;
   shell) running || die "container $NAME is not running"; docker exec -it -w /ws "$NAME" bash ;;
   stop)  docker rm -f "$NAME" >/dev/null 2>&1 && echo "z01: removed $NAME" || true ;;
-  help|-h|--help) sed -n '2,19p' "$0" ;;
+  help|-h|--help) sed -n '2,20p' "$0" ;;
   *) die "unknown command: $cmd (try help)" ;;
 esac

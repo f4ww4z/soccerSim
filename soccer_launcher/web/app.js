@@ -84,7 +84,7 @@ const FIELDS = [
     {k: "packet_budget", label: "Packet budget per team", type: "num", int: true, ph: "60000", show: c => isMatch(c) && c.simulator !== "z01", help: c => c.packet_budget === 0
       ? "No limit: each team's UDP packets are still counted and shown."
       : `UDP packets each team may send in the whole match (RCAP: 60000, discovery and state both count). Over it the team's score is zeroed. Blank = 60000, 0 = no limit.`},
-    {k: "viewer", label: "MuJoCo viewer window", type: "switch", show: c => c.simulator !== "z01", help: () => "Needs a display (WSLg works)."},
+    {k: "viewer", label: "MuJoCo viewer window", type: "switch", help: c => c.simulator === "z01" ? "Their MuJoCo window on this display, drawn by the GPU (the container gets the NVIDIA driver and $DISPLAY). Off: headless." : "Needs a display (WSLg works)."},
     {k: "graphics", label: "Viewer graphics", type: "seg", opts: [["gpu", "GPU"], ["cpu", "CPU"]], show: c => c.simulator !== "z01" && c.viewer, help: c => c.graphics === "cpu"
       ? "Software rendering on the CPU (Mesa llvmpipe). Slow with many robots; only for when the GPU driver misbehaves. macOS ignores this."
       : "The viewer window is drawn by your graphics card (the default). macOS always uses the system's graphics."},

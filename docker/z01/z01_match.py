@@ -111,12 +111,13 @@ def play_one(a, n: int) -> dict:
     z01("sim", "down", check=False, quiet=True)
     kill_extras("TERM")
     t_wall = time.monotonic()
+    head = [] if a.viewer else ["--headless"]  # --viewer: their MuJoCo window on the host display (GPU)
     log(f"match {tag}: {a.players}v{a.players}, referee={a.referee}, half={a.half_minutes} min")
     if a.referee == "zl":
-        z01("sim", "up", "--role", "all", "--headless", quiet=True)
+        z01("sim", "up", "--role", "all", *head, quiet=True)
     else:
         for role in (["control"], ["sim", "--no-match"], ["brain"]):
-            z01("sim", "up", "--role", *role, "--headless", quiet=True)
+            z01("sim", "up", "--role", *role, *head, quiet=True)
         if a.gc_version == "v20":
             ctr_bg(f"ros2 run game_controller game_controller_node --ros-args -p port:={a.zl_port} "
                    f"-p enable_ip_white_list:=false", f"{cdir}/{tag}.zlgc.log", 100)
@@ -189,6 +190,8 @@ def main() -> None:
     ap.add_argument("--gc-version", choices=("v20", "v12"), default="v20",
                     help="v20: their node on --zl-port behind the auto-to-v12 relay on 3838; v12: their node on 3838")
     ap.add_argument("--zl-port", type=int, default=3840)
+    ap.add_argument("--viewer", action="store_true",
+                    help="open their MuJoCo window (needs the container started with a display; z01.sh does that)")
     ap.add_argument("--ready-secs", type=float, default=20.0)
     ap.add_argument("--boot-secs", type=float, default=8.0, help="wait after up before standup")
     ap.add_argument("--timeout-extra", type=float, default=180.0)
