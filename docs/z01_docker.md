@@ -17,16 +17,18 @@ The plan and milestones are in [z01_option_a.md](z01_option_a.md); the translato
 ```
 docker/z01/z01.sh image      # ros:humble + their apt/pip deps + ONNX Runtime C++ (about 5 GB)
 docker/z01/z01.sh start      # long-lived container: host network, 20 GB memory cap, repos bind-mounted
-docker/z01/z01.sh build-ws   # colcon-builds their brain (no CUDA, vision skipped) and sim in place
+docker/z01/z01.sh build-ws   # colcon-builds the brain(s) (no CUDA, vision skipped), patches and builds the sim
 docker/z01/z01.sh sim doctor # should report 0 errors
 ```
+
+`build-ws` builds `zl_robocup_brain_demo` and, if it exists, `zl_robocup_brain_demo_b` (team B's brain for head-to-heads). It also applies `docker/z01/patches/zl_robocup_sim-set-robot-pose.patch` to their sim, once. The patch is additive: a `/sim/set_robot_pose_0N` (Pose2D, world frame) topic built on their own `ResetBase`, so the launcher can put a robot at a chosen spot. Their sim only offers a reset to a random sideline spot (`/reset_robot_0N`).
 
 The mounts are fixed. Override any of them with the env var shown:
 
 | Host | Container | Mode | Env override |
 |---|---|---|---|
 | `~/GitHub/Robotedge/zl_robocup_sim` | `/ws/zl_robocup_sim` | read-write | `ZL_SIM` |
-| `~/GitHub/Robotedge/zl_robocup_brain_demo` | `/ws/zl_robocup_brain_demo` | read-write | `ZL_BRAIN` |
+| `~/GitHub/Robotedge` (brain checkouts) | the same path | read-write | `Z01_ROBOTEDGE` |
 | `~/.cache/zl_robot/1.2.26/x/zl_robot-1.2.26-linux-amd64` | `/opt/zl_robot` | read-only | `ZL_RUNTIME` |
 | this repo | `/ws/soccerSim` | read-only | — |
 | this repo's `results/` | `/ws/results` | read-write | — |
@@ -43,7 +45,7 @@ python3 docker/z01/z01_match.py --players 3 --half-minutes 10 --matches 3 --tag 
 
 Each match runs these steps:
 1. **Roster.** Writes `roster.local.yaml` for 1v1, 2v2 or 3v3. Team A is 29 and team B is 39; their launcher renumbers B to 39 whenever both teams play.
-2. **Their stack.** Brings it up headless without their referee: `up --role control`, then `--role sim --no-match`, then `--role brain`.
+2. **Their stack.** Brings it up without their referee: `up --role control`, then `--role sim --no-match`, then `--role brain`. With two different brains, the brains come up in two passes (see "Head-to-head").
 3. **The GC chain.** Starts these processes:
    ```
    docker/z01/z01_gc.py ──v20 UDP :3838──> gc_translate relay auto-to-v12 ──v12 :3840──> their game_controller_node
@@ -103,11 +105,45 @@ The window renders on the NVIDIA GPU:
 - Their viewer renders uncapped unless `ZL_ROBOT_UI_FPS` is set. Uncapped measured 100% GPU at about 190 W; `start` sets 60 FPS, which measured about 24 W.
 - Overrides, applied at `start`: `Z01_UI_FPS=30`; `Z01_GPU=0` for software GL; `Z01_GUI=0` for no display.
 
-The display settings only apply when the container is created, so after changing them run `docker/z01/z01.sh stop` and then `start`.
+- It also needs `/dev/dri` and the GBM allocator (`nvidia-drm_gbm.so`), plus the host's `render` and `video` groups. Under Xwayland, NVIDIA GLX hands each frame to the compositor as a dma-buf allocated on the render node. Without them `glxinfo` still reports the RTX, but every window stays black.
+
+The display settings only apply when the container is created, so after changing them run `docker/z01/z01.sh stop` and then `start`. To show the window on another X display, pass `DISPLAY=… XAUTHORITY=…` to `start`.
+
+## Launcher: Control tab
+
+A Z01 match started from the launcher passes `--control-port`. `z01_gc.py` then serves the RCAP sim's Control-tab API, so the tab works the same way:
+- the live map, on the 14 × 9 m pitch, in team A's frame (home attacks →);
+- the ball tool: click to place the ball at rest;
+- the shot tool: press, drag and release, using `/sim/set_ball_pose` + `/sim/set_ball_twist`;
+- the robot tool: pick a robot, click and drag to place it with a heading, using the patched `/sim/set_robot_pose_0N`;
+- "Robot to a sideline spot", which is their `/reset_robot_0N`;
+- the referee buttons (states, set plays, kickoff, next half, finish).
+
+There is no manual driving: their control runtime only takes walk commands from the brain, so the Drive card says so.
+
+## Head-to-head: a different brain per team
+
+```
+python3 docker/z01/z01_match.py --brain-b ~/GitHub/Robotedge/zl_robocup_brain_demo_b --half-minutes 5 --matches 3 --tag ab
+```
+
+The launcher equivalent mirrors T2's per-team folders: set the "home"/"away" brain folder of a Z01 match, or pick the preset "Z01 3v3 head-to-head".
+- `--brain-a` (home, team A) defaults to `~/GitHub/Robotedge/zl_robocup_brain_demo`. `--brain-b` (away, team B) defaults to `--brain-a`.
+- Each must be a `zl_robocup_brain_demo` checkout under `~/GitHub/Robotedge`, the folder that is mounted at the same path in the container.
+- Before the first match each distinct brain is built incrementally (`z01.sh build-brain DIR`); `--no-build` skips that.
+
+How it starts two brains without touching their launcher:
+1. Their `robocup_sim` starts one host's brains from one workspace: the inventory's `brain_ws`, or the `BRAIN_WS` env var.
+2. The roster puts team B on another `brain_host`, so `up --role brain` starts only team A, from brain A.
+3. A second roster, `roster_b.local.yaml`, puts only team B on this host. `BRAIN_WS=<brain B> robocup_sim up --role brain --roster roster_b.local.yaml` then adds team B's brains to the same run, so `down` stops them too.
+
+Checked: robots 01–03 run from `zl_robocup_brain_demo/install` and 04–06 from `zl_robocup_brain_demo_b/install`.
+
+The trace meta, the CSV and game_stats label each team `folder@sha`, with `*` when the checkout has uncommitted changes. Example: `home(zl_robocup_brain_demo@2852507) … away(zl_robocup_brain_demo_b@2852507)`.
 
 ## Testing brain changes
 
-Both teams run the brain built in `~/GitHub/Robotedge/zl_robocup_brain_demo`, which is mounted at `/ws/zl_robocup_brain_demo`:
+By default both teams run `~/GitHub/Robotedge/zl_robocup_brain_demo`. For new-against-old, put the change in one checkout and keep the other as the baseline (see "Head-to-head").
 
 | What to change | Where |
 |---|---|
@@ -117,15 +153,15 @@ Both teams run the brain built in `~/GitHub/Robotedge/zl_robocup_brain_demo`, wh
 
 The loop:
 ```
-# C++ edits only: rebuild just the brain (incremental). XML/YAML edits need nothing: the brain is built with
-# --symlink-install, so install/ points at src/ and the next match picks them up.
-docker/z01/z01.sh exec 'cd /ws/zl_robocup_brain_demo && NO_CUDA_BUILD=1 ./build.sh --packages-select brain'
-python3 docker/z01/z01_match.py --players 3 --half-minutes 3 --matches 3 --viewer --tag mychange
+# edit ~/GitHub/Robotedge/zl_robocup_brain_demo_b (the challenger); team A keeps the baseline.
+# z01_match.py rebuilds both incrementally. XML/YAML edits need no rebuild at all: the brains are built with
+# --symlink-install, so install/ points at src/.
+python3 docker/z01/z01_match.py --brain-b ~/GitHub/Robotedge/zl_robocup_brain_demo_b --half-minutes 3 --matches 3 --viewer --tag mychange
 pixi run python scripts/game_stats.py results/z01/mychange_*.trace.jsonl
 ```
 Use a branch in the brain repo for each experiment. A new XML or YAML file, rather than an edit to an existing one, does need the build so that it gets a symlink.
 
-**Limitation.** Both teams use the same brain workspace, so a match tests the change against itself; it does not compare new against old. A/B matches would need a second brain workspace installed for team B. Their inventory has a single `brain_ws` per host, so that means a per-team override. In the meantime, compare runs of the new brain against a baseline taken with the old one.
+Home (A) and away (B) are not symmetric (see below). For a fair comparison, also play the swapped pairing, `--brain-a <challenger> --brain-b <baseline>`.
 
 **Baseline caveat.** With identical brains, home (team A) has won or dominated every match so far: 1-1, 4-0, 2-0, and territory of 0.94 against 0.0 in a 0-0. Away robot_06 sits in "assist" about 92% of the time. Their brain never swaps ends, so A always plays the same direction. Compare changes against this asymmetry, not against an even 50/50.
 

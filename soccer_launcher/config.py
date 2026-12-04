@@ -233,6 +233,11 @@ PRESETS: tuple[Preset, ...] = (
            "Zoomlion's Z01 sim, control runtime and brain in the Humble container; soccerSim's GameController drives "
            "it as a v20 GC through the v20->v12 translator. Two 10-minute halves; trace in results/z01.",
            _match(_players((1, 2, 3), (1, 2, 3)), simulator="z01", half_minutes=10.0, continuous=False)),
+    Preset("Z01 3v3 head-to-head (brain B = zl_robocup_brain_demo_b)",
+           "Two zl_robocup_brain_demo checkouts against each other in the Z01 stack: home runs the default "
+           "~/GitHub/Robotedge/zl_robocup_brain_demo, away runs ~/GitHub/Robotedge/zl_robocup_brain_demo_b.",
+           _match(_players((1, 2, 3), (1, 2, 3)), simulator="z01", half_minutes=10.0, continuous=False,
+                  away_brain_root="~/GitHub/Robotedge/zl_robocup_brain_demo_b")),
     Preset("5 robots, no opponents", "One team of 5 on the pitch alone: practise attack and formations",
            _match(_players((1, 2, 3, 4, 5)))),
     Preset("Goalie vs 1 striker", "1 goalie against 1 opponent striker",

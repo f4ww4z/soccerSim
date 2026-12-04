@@ -85,6 +85,20 @@ def _z01_checks(cfg: LaunchConfig, root: Path) -> list[Check]:
         out.append(Check("ok", f"Z01 match script: {Z01_MATCH} (image built on first run by docker/z01/z01.sh)"))
     else:
         out.append(Check("fail", f"missing {Z01_MATCH}"))
+    folders = brains.team_folders(cfg)
+    if folders:
+        mount = Path(os.environ.get("Z01_ROBOTEDGE") or "~/GitHub/Robotedge").expanduser().resolve()
+        for team, folder in folders.items():
+            path = Path(folder)
+            if not (path / "build.sh").is_file() or not (path / "src" / "brain").is_dir():
+                out.append(Check("fail", f"{team} brain folder {folder} is not a zl_robocup_brain_demo checkout "
+                                         "(needs build.sh and src/brain)"))
+            elif not path.resolve().is_relative_to(mount):
+                out.append(Check("fail", f"{team} brain folder {folder} is outside {mount}, the folder mounted into "
+                                         "the Z01 container: move it there or set Z01_ROBOTEDGE"))
+            else:
+                out.append(Check("ok", f"{team} brain: {folder}"))
+        out.append(Check("ok", "Z01 brains are built (incrementally) by z01_match.py at launch"))
     return out
 
 

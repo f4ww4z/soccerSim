@@ -3,7 +3,8 @@
 #
 #   docker/z01/z01.sh image       build the image
 #   docker/z01/z01.sh start       start the long-lived container (host network)
-#   docker/z01/z01.sh build-ws    colcon-build zl_robocup_brain_demo and zl_robocup_sim inside it
+#   docker/z01/z01.sh build-ws    colcon-build the brain(s) (A, and B if cloned) and zl_robocup_sim (+ our patch)
+#   docker/z01/z01.sh build-brain DIR   incremental build of one brain checkout under $Z01_ROBOTEDGE
 #   docker/z01/z01.sh sim ARGS    run ./robocup_sim ARGS inside it (up / down / status / doctor / standup)
 #   docker/z01/z01.sh exec CMD    run a bash command inside it (ROS sourced)
 #   docker/z01/z01.sh shell       interactive shell
@@ -11,7 +12,9 @@
 #
 # Paths (override with env vars):
 #   ZL_SIM      zl_robocup_sim checkout       default ~/GitHub/Robotedge/zl_robocup_sim
-#   ZL_BRAIN    zl_robocup_brain_demo checkout default ~/GitHub/Robotedge/zl_robocup_brain_demo
+#   ZL_BRAIN    team A's default brain checkout   default ~/GitHub/Robotedge/zl_robocup_brain_demo
+#   ZL_BRAIN_B  team B's brain (built by build-ws) default ~/GitHub/Robotedge/zl_robocup_brain_demo_b
+#   Z01_ROBOTEDGE  mounted at the same path; brains must live under it  default ~/GitHub/Robotedge
 #   ZL_RUNTIME  extracted zl_robot release    default ~/.cache/zl_robot/1.2.26/x/zl_robot-1.2.26-linux-amd64
 # The host display is forwarded when $DISPLAY is set (Z01_GUI=0 to skip): `sim up` without --headless opens their
 # MuJoCo window. With an NVIDIA GPU it renders on it (host driver libs mounted, no container toolkit needed;
@@ -23,6 +26,11 @@ SOCCERSIM="$(cd "$HERE/../.." && pwd)"
 ZL_SIM="${ZL_SIM:-$HOME/GitHub/Robotedge/zl_robocup_sim}"
 ZL_BRAIN="${ZL_BRAIN:-$HOME/GitHub/Robotedge/zl_robocup_brain_demo}"
 ZL_RUNTIME="${ZL_RUNTIME:-$HOME/.cache/zl_robot/1.2.26/x/zl_robot-1.2.26-linux-amd64}"
+# Brain checkouts are used at their host path: this folder is mounted at the same path inside the container, so any
+# zl_robocup_brain_demo clone under it can be a team's brain (z01_match.py --brain-a/--brain-b).
+ROBOTEDGE="${Z01_ROBOTEDGE:-$HOME/GitHub/Robotedge}"
+ZL_BRAIN_B="${ZL_BRAIN_B:-$ROBOTEDGE/zl_robocup_brain_demo_b}"
+SIM_PATCH="$HERE/patches/zl_robocup_sim-set-robot-pose.patch"
 IMAGE="${Z01_IMAGE:-soccersim-z01:humble}"
 NAME="${Z01_CONTAINER:-soccersim-z01}"
 MEM="${Z01_MEMORY:-20g}"
@@ -44,7 +52,8 @@ run_env() {  # shell prefix that joins the active robocup_sim run's DDS setup on
 
 write_inventory() {
   # robocup_sim prefers inventory.local.yaml (gitignored in that repo) over inventory.yaml.
-  cat > "$ZL_SIM/inventory.local.yaml" <<'EOF'
+  # brain_ws is team A's default brain; z01_match.py points team B elsewhere with BRAIN_WS (see there).
+  cat > "$ZL_SIM/inventory.local.yaml" <<EOF
 # Written by soccerSim docker/z01/z01.sh: container paths for the single-host Z01 stack.
 version: 1
 hosts:
@@ -53,7 +62,7 @@ hosts:
     dds_iface: auto
     roles: [sim, boundary, match, control, brain]
     zl_root: /opt/zl_robot
-    brain_ws: /ws/zl_robocup_brain_demo
+    brain_ws: $ZL_BRAIN
 domains:
   internal: 10
   external: 100
@@ -86,6 +95,13 @@ case "$cmd" in
     # the device nodes plus the host driver's GLX/EGL libraries, picked by glvnd. This is what the toolkit mounts.
     if [ "${Z01_GPU:-1}" = "1" ] && [ -e /dev/nvidia0 ]; then
       lib=/usr/lib/x86_64-linux-gnu
+      # /dev/dri + the GBM allocator: under Xwayland, NVIDIA GLX hands frames to the compositor as dma-bufs allocated
+      # through GBM on the render node. Without them glxinfo still says NVIDIA but every window stays black.
+      for g in render video; do  # the host groups that own /dev/dri/*, by GID (the image has no such groups)
+        gid="$(getent group "$g" | cut -d: -f3)"; [ -n "$gid" ] && gui+=(--group-add "$gid")
+      done
+      gui+=(--device /dev/dri -v "$(readlink -f "$lib"/libnvidia-allocator.so.1)":/usr/lib/nvidia-host/libnvidia-allocator.so.1:ro
+            -v "$(readlink -f "$lib"/libnvidia-allocator.so.1)":"$lib"/gbm/nvidia-drm_gbm.so:ro)
       gui+=(--device /dev/nvidia0 --device /dev/nvidiactl --device /dev/nvidia-modeset
             -e LD_LIBRARY_PATH=/usr/lib/nvidia-host -e __GLX_VENDOR_LIBRARY_NAME=nvidia
             -e __EGL_VENDOR_LIBRARY_FILENAMES=/usr/lib/nvidia-host/10_nvidia.json
@@ -100,7 +116,7 @@ case "$cmd" in
     # check counts them as alive, and the next `up` "reuses" a dead run instead of starting a fresh one.
     docker run -d --init --name "$NAME" --network host --ipc host --memory "$MEM" --shm-size 2g \
       -v "$ZL_SIM":/ws/zl_robocup_sim \
-      -v "$ZL_BRAIN":/ws/zl_robocup_brain_demo \
+      -v "$ROBOTEDGE":"$ROBOTEDGE" \
       -v "$ZL_RUNTIME":/opt/zl_robot:ro \
       -v "$SOCCERSIM":/ws/soccerSim:ro \
       -v "$SOCCERSIM/results":/ws/results \
@@ -113,10 +129,27 @@ case "$cmd" in
     done
     rm -f "$ZL_SIM/runtime/active.json"
     echo "z01: started $NAME" ;;
+  build-brain)
+    # Build one brain checkout (incremental; vision skipped: in sim the brain runs on ground truth, no camera model).
+    d="$(realpath "${1:?usage: z01.sh build-brain DIR}")"; shift
+    case "$d/" in "$ROBOTEDGE"/*) ;; *) die "$d is not under $ROBOTEDGE, the folder mounted into the container (Z01_ROBOTEDGE)" ;; esac
+    [ -f "$d/build.sh" ] && [ -d "$d/src/brain" ] || die "$d is not a zl_robocup_brain_demo checkout"
+    # A workspace first built under another path (the old /ws/zl_robocup_brain_demo mount) has CMake caches pinned
+    # there and colcon refuses it: start that one clean.
+    if compgen -G "$d/build/*/CMakeCache.txt" >/dev/null \
+       && ! grep -qs "CMAKE_HOME_DIRECTORY:INTERNAL=$d/" "$d"/build/*/CMakeCache.txt; then
+      echo "z01: $d was built under another path; rebuilding from scratch"
+      rm -rf "$d/build" "$d/install" "$d/log"
+    fi
+    in_ctr "cd '$d' && NO_CUDA_BUILD=1 ./build.sh --packages-skip vision $*" ;;
   build-ws)
     write_inventory
-    # Brain first (vision skipped: in sim the brain runs on ground truth and needs no camera model).
-    in_ctr "cd /ws/zl_robocup_brain_demo && NO_CUDA_BUILD=1 ./build.sh --packages-skip vision $*"
+    "$0" build-brain "$ZL_BRAIN" "$@"
+    [ -d "$ZL_BRAIN_B" ] && "$0" build-brain "$ZL_BRAIN_B" "$@"
+    # Our additive sim patch (/sim/set_robot_pose_0N, for placing robots from the launcher), applied once.
+    if ! git -C "$ZL_SIM" apply --reverse --check "$SIM_PATCH" 2>/dev/null; then
+      git -C "$ZL_SIM" apply "$SIM_PATCH" || die "could not apply $SIM_PATCH to $ZL_SIM (upstream changed?)"
+    fi
     in_ctr "cd /ws/zl_robocup_sim && ./build.sh $*" ;;
   sim)
     write_inventory
@@ -131,6 +164,6 @@ case "$cmd" in
   exec)  in_ctr "$*" ;;
   shell) running || die "container $NAME is not running"; docker exec -it -w /ws "$NAME" bash ;;
   stop)  docker rm -f "$NAME" >/dev/null 2>&1 && echo "z01: removed $NAME" || true ;;
-  help|-h|--help) sed -n '2,20p' "$0" ;;
+  help|-h|--help) sed -n '2,23p' "$0" ;;
   *) die "unknown command: $cmd (try help)" ;;
 esac

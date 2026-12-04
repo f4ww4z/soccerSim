@@ -92,9 +92,9 @@ const FIELDS = [
       ? `Real T2 meshes, about 1 million triangles each${robotCount(c) > 2 ? `: ${robotCount(c)} robots will make the viewer lag` : ""}. Light parts are tinted by team.`
       : "Off: simple bodies, home blue and away orange, no shadows. Keeps the viewer smooth with many robots."},
   ]},
-  {group: "Brains (blank = rcap clone)", show: c => isMatch(c) && c.simulator !== "z01", items: [
-    {k: "home_brain_root", label: "Home brain folder", type: "text", ph: "~/Robotedge-5v5-RCAP2026", help: () => "A Robotedge folder for the home team. Its brain is built into its own workspace (ros_ws_brains/) the first time and whenever the folder changes. Blank: the rcap clone."},
-    {k: "away_brain_root", label: "Away brain folder", type: "text", ph: "~/Robotedge-other", help: () => "Same for the away team. Set both to play two brains against each other."},
+  {group: "Brains (blank = rcap clone)", show: c => isMatch(c), items: [
+    {k: "home_brain_root", label: "Home brain folder", type: "text", ph: "~/Robotedge-5v5-RCAP2026", phZ01: "~/GitHub/Robotedge/zl_robocup_brain_demo", help: c => c.simulator === "z01" ? "A zl_robocup_brain_demo checkout under ~/GitHub/Robotedge (the folder mounted into the container); empty = ~/GitHub/Robotedge/zl_robocup_brain_demo. Built incrementally at launch." : "A Robotedge folder for the home team. Its brain is built into its own workspace (ros_ws_brains/) the first time and whenever the folder changes. Blank: the rcap clone."},
+    {k: "away_brain_root", label: "Away brain folder", type: "text", ph: "~/Robotedge-other", phZ01: "~/GitHub/Robotedge/zl_robocup_brain_demo_b", help: c => c.simulator === "z01" ? "Same for the away team; empty = the same brain as home. Set both to play two brains against each other." : "Same for the away team. Set both to play two brains against each other."},
   ]},
   {group: "Perception", show: c => c.simulator !== "z01", items: [
     {k: "ball_detector", label: "Ball detector", type: "seg", opts: [["yolo", "YOLO"], ["ground_truth", "Ground truth"]], help: c =>
@@ -284,6 +284,7 @@ function buildForm() {
         el.addEventListener("input", () => setCfg(f.k, el.value));
         controls[f.k] = {set: v => { el.value = v ?? ""; }};
         input = el;
+        if (f.phZ01) f.textEl = el;
       }
       const help = h("div", {class: "help"});
       const wrap = h("div", {class: "field" + (f.wide ? " wide" : "")}, f.label ? h("label", {for: id, text: f.label}) : null, input, help);
@@ -305,6 +306,7 @@ function syncDerived() {
       const text = typeof it.f.help === "function" ? it.f.help(S.cfg) : (it.f.help || "");
       it.help.textContent = text;
       it.help.hidden = !text;
+      if (it.f.textEl) it.f.textEl.placeholder = S.cfg.simulator === "z01" ? it.f.phZ01 : it.f.ph;
       if (it.f.phEls) it.f.phEls.forEach((el, i) => { el.placeholder = (isMatch(S.cfg) && it.f.phMatch ? it.f.phMatch : it.f.ph)[i]; });
     }
     ref.el.hidden = ref.g.show ? !ref.g.show(S.cfg) : !any;
@@ -382,7 +384,9 @@ function renderSidebar() {
       onclick: () => {
         if (!p.available) { toast(`${p.name}: ${p.blocked_reason}`, "warn"); return; }
         if (p.custom && isMatch(S.cfg)) { S.cur = "preset:" + i; renderSidebar(); focusRoster(); return; }
-        applyCfg({...p.config, rcap_root: S.cfg.rcap_root, home_brain_root: S.cfg.home_brain_root, away_brain_root: S.cfg.away_brain_root}, "preset:" + i);
+        // a preset that names a team's brain folder (Z01 head-to-head) sets it; otherwise keep the user's folders
+        applyCfg({...p.config, rcap_root: S.cfg.rcap_root, home_brain_root: p.config.home_brain_root || S.cfg.home_brain_root,
+                  away_brain_root: p.config.away_brain_root || S.cfg.away_brain_root}, "preset:" + i);
         if (p.custom) focusRoster();
       }},
       h("span", {class: "t"}, h("span", {text: p.name}),
@@ -619,7 +623,7 @@ function ticker(fn, ms) {
 }
 let joyBusy = false;
 function sendJoystick() {
-  if (!S.ready || joyBusy || !S.srv || S.srv.state !== "running") return;
+  if (!S.ready || S.status.capabilities?.joystick === false || joyBusy || !S.srv || S.srv.state !== "running") return;
   const state = withRobot({...joy});
   for (const name of BUTTONS) state[name] = !!held[name];
   const pad = gamepadState();
@@ -659,16 +663,7 @@ function buildControls() {
     h("button", {class: "btn", type: "button", text: "Kickoff", title: "Ball to the centre spot, then READY → SET → PLAYING", onclick: () => act("/api/referee", {action: "kickoff"})}),
     h("button", {class: "btn", type: "button", id: "next-half", text: "Next half", title: "End this half now", onclick: () => act("/api/referee", {action: "next_half"})}),
     h("button", {class: "btn", type: "button", text: "Finish", title: "Full time", onclick: () => act("/api/referee", {action: "finish"})}));
-  // Ball spots = the preset shot origins: within the keeper's ~8 m detection range, >= 2.5 m away so it still retreats.
-  for (const [label, x, y] of BALL_SPOTS) $("#ball-spots").append(h("button", {class: "btn", type: "button", text: label, onclick: () => placeBall(x, y)}));
-  for (const speed of [4, 6, 8]) {
-    const row = h("div", {class: "btn-row"});
-    for (const [label, x, y, ty] of PRESET_SHOTS) {
-      const direction_deg = Math.atan2(ty - y, -11.0 - x) * 180 / Math.PI;
-      row.append(h("button", {class: "btn", type: "button", text: label, onclick: () => act("/api/shoot", {x, y, speed, direction_deg, elevation_deg: 0})}));
-    }
-    $("#shot-presets").append(h("details", {open: speed === 6 ? true : null}, h("summary", {text: `${speed} m/s`}), row));
-  }
+  buildPresets();
   $("#shot-speed").oninput = e => { $("#out-speed").textContent = Number(e.target.value).toFixed(1); };
   $("#shot-elev").oninput = e => { $("#out-elev").textContent = e.target.value; };
 }
@@ -680,33 +675,57 @@ const PRESET_SHOTS = [
   ["wide left → near post", -6.5, 3.5, 1.0], ["wide right → near post", -6.5, -3.5, -1.0],
 ];
 const BALL_SPOTS = [["7 m centre", -4.0, 0.0], ["7 m left", -4.0, 2.0], ["7 m right", -4.0, -2.0], ["4 m box", -7.0, 0.0], ["wide left", -6.5, 3.5], ["wide right", -6.5, -3.5]];
+// Ball spots and shots are laid out for the RoboLeague pitch; another field (Z01) scales them to its own size.
+function buildPresets() {
+  const kx = L / ROBO.L, ky = W / ROBO.W, kg = (S.status.field ? S.status.field.goal_width / 2 : 1.3) / 1.3;
+  $("#ball-spots").replaceChildren(); $("#shot-presets").replaceChildren();
+  for (const [label, x, y] of BALL_SPOTS) {
+    const px = x * kx, py = y * ky;
+    $("#ball-spots").append(h("button", {class: "btn", type: "button", text: label, onclick: () => placeBall(px, py)}));
+  }
+  for (const speed of [4, 6, 8]) {
+    const row = h("div", {class: "btn-row"});
+    for (const [label, x0, y0, ty0] of PRESET_SHOTS) {
+      const x = x0 * kx, y = y0 * ky, ty = ty0 * kg;
+      const direction_deg = Math.atan2(ty - y, -L - x) * 180 / Math.PI;
+      row.append(h("button", {class: "btn", type: "button", text: label, onclick: () => act("/api/shoot", {x, y, speed, direction_deg, elevation_deg: 0})}));
+    }
+    $("#shot-presets").append(h("details", {open: speed === 6 ? true : null}, h("summary", {text: `${speed} m/s`}), row));
+  }
+}
 const placeBall = (x, y) => act("/api/shoot", {x, y, speed: 0, direction_deg: 0, elevation_deg: 0});
 
 /* ---- field map (field frame: x toward the opponent, our goal line at x = -11, y to the robot's left) ---- */
 const NS = "http://www.w3.org/2000/svg";
-const L = 11.0015, W = 7.063;   // half length / half width of FD_ROBOLEAGUE
+const ROBO = {L: 11.0015, W: 7.063};   // half length / half width of FD_ROBOLEAGUE
+const ROBO_FIELD = {length: 2 * ROBO.L, width: 2 * ROBO.W, goal_width: 2.6, penalty_area_length: 5.221, penalty_area_width: 8.121,
+  goal_area_length: 2.307, goal_area_width: 5.083, circle_radius: 1.99, penalty_dist: 3.635};
+let L = ROBO.L, W = ROBO.W, fieldKey = "";   // the pitch drawn: RoboLeague unless the status carries its own "field"
 const svgEl = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; };
 let fieldG, ballEl, robotEl, ghostEl, aimEl, botLayer, botEls = [], botKey = "";
 function buildPitch() {
-  const svg = $("#pitch");
+  const svg = $("#pitch"), F = S.status.field ? {...ROBO_FIELD, ...S.status.field} : ROBO_FIELD;
+  L = F.length / 2; W = F.width / 2; fieldKey = JSON.stringify(S.status.field || null);
+  svg.setAttribute("viewBox", `${-L - 1.2} ${-W - .85} ${2 * L + 2.4} ${2 * W + 1.7}`);
   svg.replaceChildren();
   fieldG = svgEl("g", {transform: "scale(1,-1)"});
   const line = (tag, a) => svgEl(tag, {class: "line", ...a});
   fieldG.append(
     line("rect", {x: -L, y: -W, width: 2 * L, height: 2 * W}), line("path", {d: `M0 ${-W}V${W}`}),
-    line("circle", {cx: 0, cy: 0, r: 1.99}), svgEl("circle", {class: "fill", cx: 0, cy: 0, r: .12}));
+    line("circle", {cx: 0, cy: 0, r: F.circle_radius}), svgEl("circle", {class: "fill", cx: 0, cy: 0, r: .12}));
   for (const s of [-1, 1]) {
     fieldG.append(
-      line("rect", {x: s < 0 ? -L : L - 5.221, y: -4.0605, width: 5.221, height: 8.121}),
-      line("rect", {x: s < 0 ? -L : L - 2.307, y: -2.5415, width: 2.307, height: 5.083}),
-      svgEl("circle", {class: "fill", cx: s * (L - 3.635), cy: 0, r: .12}),
-      svgEl("rect", {class: "goal", x: s < 0 ? -L - .6 : L, y: -1.3, width: .6, height: 2.6}));
+      line("rect", {x: s < 0 ? -L : L - F.penalty_area_length, y: -F.penalty_area_width / 2, width: F.penalty_area_length, height: F.penalty_area_width}),
+      line("rect", {x: s < 0 ? -L : L - F.goal_area_length, y: -F.goal_area_width / 2, width: F.goal_area_length, height: F.goal_area_width}),
+      svgEl("circle", {class: "fill", cx: s * (L - F.penalty_dist), cy: 0, r: .12}),
+      svgEl("rect", {class: "goal", x: s < 0 ? -L - .6 : L, y: -F.goal_width / 2, width: .6, height: F.goal_width}));
   }
   ghostEl = svgEl("g", {visibility: "hidden"});
   aimEl = svgEl("g", {visibility: "hidden"});
   ballEl = svgEl("circle", {class: "ball", r: .22, visibility: "hidden"});
   robotEl = svgEl("g", {visibility: "hidden"}, svgEl("circle", {class: "robot-body", r: .38}), svgEl("path", {class: "robot-body", d: "M.2 -.2L.75 0L.2 .2Z"}));
   botLayer = svgEl("g");
+  botKey = ""; botEls = [];  // the old markers went with the old svg: rebuild them on the next update
   fieldG.append(ghostEl, aimEl, ballEl, robotEl, botLayer);
   svg.append(fieldG,
     svgEl("text", {x: -L + .4, y: W - .35}, "our goal"), svgEl("text", {x: L - .4, y: W - .35, "text-anchor": "end"}, "opponent"));
@@ -840,6 +859,7 @@ function renderStatus() {
       return p.over ? tag(`${text} · over, score 0`, "bad") : tag(text, p.limit && p.used > 0.8 * p.limit ? "warn" : "");
     })]);
   }
+  if (s.sim === "z01") rows.push(["Simulator", [tag("Z01 (Zoomlion MuJoCo, docker)")]]);
   rows.push(
     ["Referee", [tag(s.state || "–", stKind), s.set_play && s.set_play !== "NONE" ? tag(s.set_play.replace("_", " "), "warn") : null,
       tag(kick), s.stopped ? tag("stopped", "bad") : null, s.set_play_secs_left ? tag(`${s.set_play_secs_left}s`) : null]],
@@ -858,9 +878,28 @@ function renderStatus() {
   $("#next-half").disabled = !!s.continuous;
   $("#kick-opp").textContent = match ? "away kicks" : "opponent kicks";
   $("#kick-us").textContent = match ? "home kicks" : "we kick";
-  $("#reset-robot").textContent = match ? "Robot to its start spot" : "Robot to goal centre";
-  $("#field-title").textContent = match ? "Field · home attacks →" : "Field";
+  const z01 = s.sim === "z01";
+  $("#reset-robot").textContent = z01 ? "Robot to a sideline spot" : match ? "Robot to its start spot" : "Robot to goal centre";
+  $("#field-title").textContent = (match ? "Field · home attacks →" : "Field") + (z01 ? " · Z01" : "");
+  const fire = $("#fire-panel");
+  if (fire) fire.hidden = z01;  // the sliders it fires live in soccerSim's MuJoCo viewer
   renderPicks();
+}
+// A status with its own "field" (Z01) redraws the map and rescales the preset buttons; one without keeps RoboLeague.
+function applyField() {
+  if (JSON.stringify(S.status.field || null) === fieldKey) return;
+  buildPitch(); buildPresets(); updateMarkers();
+}
+// Z01 has no manual driving (capabilities.joystick === false): hide the sticks and buttons, say why.
+function applyCapabilities() {
+  const noJoy = S.status.capabilities?.joystick === false;
+  const card = $("#pad").closest(".card");
+  [...card.children].forEach(el => { if (el.tagName !== "H2" && el.id !== "drive-note") el.hidden = noJoy; });
+  $("#pad").hidden = noJoy;
+  let note = $("#drive-note");
+  if (!note) { note = h("p", {class: "hint", id: "drive-note"}); card.append(note); }
+  note.textContent = "Z01: no manual driving; place the ball and robots on the map";
+  note.hidden = !noJoy;
 }
 let polling = false;
 async function pollStatus() {
@@ -874,7 +913,7 @@ async function pollStatus() {
     S.status = S.ready ? s : {};
     if (S.ready && s.last_shot && s.last_shot !== S.lastShot) { if (S.lastShot !== "" || s.shots) toast(`Shot: ${s.last_shot}`, /^goal/i.test(s.last_shot) ? "bad" : "good"); }
     S.lastShot = s.last_shot || S.lastShot;
-    if (S.ready) { updateMarkers(); renderStatus(); }
+    if (S.ready) { updateMarkers(); renderStatus(); applyCapabilities(); applyField(); }
     if (S.ready !== was) {
       renderTop();
       if (S.ready && !S.autoSwitched) { S.autoSwitched = true; showTab("control"); openDrawer(false); toast("Sim is up: controls are live", "good"); }
