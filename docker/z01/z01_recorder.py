@@ -39,9 +39,9 @@ except ImportError:  # sim workspace not sourced: record poses only
     GameControlData = None
 
 TRACE_HZ = 10.0
-# Their brain's FD_ADULTSIZE (zl_robocup_brain_demo src/brain/include/types.h, config field_type: adult_size), in
+# Their sim pitch: goal lines |x| = 7, touch lines |y| = 4.5 (match_manager.py); the rest from the brain FD_ADULTSIZE, in
 # soccer_sim.config.FieldDims field names; render_replay draws the pitch from this.
-FIELD_ADULTSIZE = {"length": 14.0, "width": 8.5, "penalty_dist": 2.1, "goal_width": 2.6, "circle_radius": 1.5,
+FIELD_ADULTSIZE = {"length": 14.0, "width": 9.0, "penalty_dist": 2.1, "goal_width": 2.6, "circle_radius": 1.5,
                    "penalty_area_length": 3.0, "penalty_area_width": 5.8, "goal_area_length": 1.0,
                    "goal_area_width": 4.0}
 STATES = {0: "INITIAL", 1: "READY", 2: "SET", 3: "PLAYING", 4: "FINISHED"}

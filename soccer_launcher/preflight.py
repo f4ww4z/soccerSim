@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,7 @@ from .rcap import RcapInfo
 from .store import project_root
 
 MODEL = Path("vendor/models/sim_data_det_0126.onnx")
+Z01_MATCH = Path("docker/z01/z01_match.py")
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,8 @@ def run(cfg: LaunchConfig, info: RcapInfo, stale: bool, root: Path | None = None
     out: list[Check] = []
     for problem in cfg.validate():
         out.append(Check("fail", problem))
+    if cfg.simulator == "z01":  # Zoomlion's stack in docker: no RCAP clone, build, YOLO model or brain folders
+        return out + _z01_checks(cfg, root)
     if info.valid:
         where = info.branch or ("detached " + info.sha)
         out.append(Check("ok", f"rcap: {info.root} ({where}{' +local changes' if info.dirty else ''})"))
@@ -71,6 +75,16 @@ def run(cfg: LaunchConfig, info: RcapInfo, stale: bool, root: Path | None = None
         out += _match_checks(cfg, platform)
     elif cfg.ros_domain_id is None and not env.get("ROS_DOMAIN_ID"):
         out.append(Check("warn", "default ROS domain: two sims at once would cross-talk (set a ROS_DOMAIN_ID)"))
+    return out
+
+
+def _z01_checks(cfg: LaunchConfig, root: Path) -> list[Check]:
+    out = [Check("ok", "docker found") if shutil.which("docker") else
+           Check("fail", "docker not found on PATH (the Z01 stack runs in a ROS 2 Humble container)")]
+    if (root / Z01_MATCH).is_file():
+        out.append(Check("ok", f"Z01 match script: {Z01_MATCH} (image built on first run by docker/z01/z01.sh)"))
+    else:
+        out.append(Check("fail", f"missing {Z01_MATCH}"))
     return out
 
 

@@ -76,7 +76,9 @@ case "$cmd" in
     if [ "${Z01_GUI:-0}" = "1" ] && [ -n "${DISPLAY:-}" ]; then
       gui=(-e "DISPLAY=$DISPLAY" -v /tmp/.X11-unix:/tmp/.X11-unix:ro)
     fi
-    docker run -d --name "$NAME" --network host --ipc host --memory "$MEM" --shm-size 2g \
+    # --init: PID 1 must reap. Without it their stopped processes stay zombies, robocup_sim's process-group liveness
+    # check counts them as alive, and the next `up` "reuses" a dead run instead of starting a fresh one.
+    docker run -d --init --name "$NAME" --network host --ipc host --memory "$MEM" --shm-size 2g \
       -v "$ZL_SIM":/ws/zl_robocup_sim \
       -v "$ZL_BRAIN":/ws/zl_robocup_brain_demo \
       -v "$ZL_RUNTIME":/opt/zl_robot:ro \
