@@ -8,7 +8,7 @@ Inputs, all on the zl internal DDS domain (10) that the sim and its ground-truth
   /sim/ball_pose                      geometry_msgs/Point   world frame
   /soccer/ground_truth_pose/<robot>   geometry_msgs/Pose2D  team A rotated 180 deg by their relay (undone here)
   /soccer/brain_strategy/<robot>      std_msgs/String       brain JSON: role, decision ("dec"), gc state
-  /soccer/game_controller             game_controller_interface/GameControlData (HL v12)
+  /soccer/game_controller             game_controller_interface/GameControlData (the brain workspace's messages)
 
 Frame: soccerSim's convention is "home defends -x". Team A (home here) attacks -x in the zl world, so rows are
 written in the world rotated by 180 deg: x' = -x, y' = -y, theta' = theta + pi. That is exactly team A's own

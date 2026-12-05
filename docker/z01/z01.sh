@@ -3,7 +3,7 @@
 #
 #   docker/z01/z01.sh image       build the image
 #   docker/z01/z01.sh start       start the long-lived container (host network)
-#   docker/z01/z01.sh build-ws    colcon-build the brain(s) (A, and B if cloned) and zl_robocup_sim (+ our patch)
+#   docker/z01/z01.sh build-ws    colcon-build the public demo brain ($ZL_BRAIN) and zl_robocup_sim (+ our patch)
 #   docker/z01/z01.sh build-brain DIR   incremental build of one brain checkout under $Z01_ROBOTEDGE
 #   docker/z01/z01.sh sim ARGS    run ./robocup_sim ARGS inside it (up / down / status / doctor / standup)
 #   docker/z01/z01.sh exec CMD    run a bash command inside it (ROS sourced)
@@ -12,8 +12,7 @@
 #
 # Paths (override with env vars):
 #   ZL_SIM      zl_robocup_sim checkout       default ~/GitHub/Robotedge/zl_robocup_sim
-#   ZL_BRAIN    team A's default brain checkout   default ~/GitHub/Robotedge/zl_robocup_brain_demo
-#   ZL_BRAIN_B  team B's brain (built by build-ws) default ~/GitHub/Robotedge/zl_robocup_brain_demo_b
+#   ZL_BRAIN    the public zl_robocup_brain_demo (both teams' default brain)  default ~/GitHub/Robotedge/zl_robocup_brain_demo
 #   Z01_ROBOTEDGE  mounted at the same path; brains must live under it  default ~/GitHub/Robotedge
 #   ZL_RUNTIME  extracted zl_robot release    default ~/.cache/zl_robot/1.2.26/x/zl_robot-1.2.26-linux-amd64
 # The host display is forwarded when $DISPLAY is set (Z01_GUI=0 to skip): `sim up` without --headless opens their
@@ -27,9 +26,9 @@ ZL_SIM="${ZL_SIM:-$HOME/GitHub/Robotedge/zl_robocup_sim}"
 ZL_BRAIN="${ZL_BRAIN:-$HOME/GitHub/Robotedge/zl_robocup_brain_demo}"
 ZL_RUNTIME="${ZL_RUNTIME:-$HOME/.cache/zl_robot/1.2.26/x/zl_robot-1.2.26-linux-amd64}"
 # Brain checkouts are used at their host path: this folder is mounted at the same path inside the container, so any
-# zl_robocup_brain_demo clone under it can be a team's brain (z01_match.py --brain-a/--brain-b).
+# zl_robocup_brain_demo clone or fork under it can be a team's brain (z01_match.py --brain-a/--brain-b; z01_match
+# builds them itself).
 ROBOTEDGE="${Z01_ROBOTEDGE:-$HOME/GitHub/Robotedge}"
-ZL_BRAIN_B="${ZL_BRAIN_B:-$ROBOTEDGE/zl_robocup_brain_demo_b}"
 SIM_PATCH="$HERE/patches/zl_robocup_sim-set-robot-pose.patch"
 IMAGE="${Z01_IMAGE:-soccersim-z01:humble}"
 NAME="${Z01_CONTAINER:-soccersim-z01}"
@@ -52,7 +51,7 @@ run_env() {  # shell prefix that joins the active robocup_sim run's DDS setup on
 
 write_inventory() {
   # robocup_sim prefers inventory.local.yaml (gitignored in that repo) over inventory.yaml.
-  # brain_ws is team A's default brain; z01_match.py points team B elsewhere with BRAIN_WS (see there).
+  # brain_ws is only the default brain; z01_match.py starts each team from its own workspace with BRAIN_WS.
   cat > "$ZL_SIM/inventory.local.yaml" <<EOF
 # Written by soccerSim docker/z01/z01.sh: container paths for the single-host Z01 stack.
 version: 1
@@ -145,7 +144,6 @@ case "$cmd" in
   build-ws)
     write_inventory
     "$0" build-brain "$ZL_BRAIN" "$@"
-    [ -d "$ZL_BRAIN_B" ] && "$0" build-brain "$ZL_BRAIN_B" "$@"
     # Our additive sim patch (/sim/set_robot_pose_0N, for placing robots from the launcher), applied once.
     if ! git -C "$ZL_SIM" apply --reverse --check "$SIM_PATCH" 2>/dev/null; then
       git -C "$ZL_SIM" apply "$SIM_PATCH" || die "could not apply $SIM_PATCH to $ZL_SIM (upstream changed?)"
