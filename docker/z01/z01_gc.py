@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """soccerSim's GameController refereeing a Zoomlion Z01 match, as a modern (v20) GameController over UDP.
 
-Replaces their referee_ui (a v12 GC emulator) and match_manager (linesman) for the M3 path:
+Replaces their referee_ui (a v12 GC emulator) and match_manager (linesman):
 
-    z01_gc.py --(v20 UDP :3838)--> gc_translate relay auto-to-v12 --(v12 :3840)--> their game_controller_node
-                                                                                  --> /soccer/game_controller --> brains
+    z01_gc.py --(v20 UDP :3838)--> the brain's game_controller_node --> /soccer/game_controller --> brains
 
 It reads the ground-truth ball and robot poses on the zl internal domain (10), runs soccer_sim.game_controller
 (clock, halves, kickoffs, goals, throw-ins, goal kicks, corners) and carries out its PlaceBall events on
@@ -42,7 +41,7 @@ from std_srvs.srv import Trigger
 
 from soccer_sim.config import FieldDims
 from soccer_sim.game_controller import HOME, AWAY, SET_PLAYS, GameController, Goal, MatchCfg, PlaceBall, SwapSides
-from soccer_sim.gc_translate import GcV20, RobotV20, TeamV20
+from soccer_sim.gc_v20 import SUBSTITUTE, GcV20, RobotV20, TeamV20
 from soccer_sim.placement import robot_pose_from_dict
 from soccer_sim.referee import STATES, name_of
 from soccer_sim.shots import shot_from_dict
@@ -57,7 +56,6 @@ TOUCH_DIST_M = 0.70     # their linesman's touch radius (robot centre to ball; t
 TOUCH_MAX_Z = 0.4
 BALL_Z = 0.11
 SPAWN_RESEND, SPAWN_INTERVAL = 4, 0.15
-PENALTY_SUBSTITUTE_V20 = 13  # v20 PENALTY_SUBSTITUTE (the relay maps it to v12 14)
 SEND_HZ = 2.0           # a real GameController broadcasts at 2 Hz
 
 
@@ -187,7 +185,7 @@ class Z01Referee(Node):
         teams = []
         for side, letter in ((HOME, "A"), (AWAY, "B")):
             present = {int(r["player_id"]) for r in self.roster if r["team"] == letter}
-            players = [RobotV20(penalty=0 if i + 1 in present else PENALTY_SUBSTITUTE_V20) for i in range(20)]
+            players = [RobotV20(penalty=0 if i + 1 in present else SUBSTITUTE) for i in range(20)]
             gk = next((int(r["player_id"]) for r in self.roster if r["team"] == letter and r.get("role") == "goal_keeper"), 1)
             teams.append(TeamV20(teamNumber=nums[side], fieldPlayerColour=0 if side == HOME else 1,
                                  goalkeeperColour=0 if side == HOME else 1, goalkeeper=gk,
@@ -327,7 +325,7 @@ def main() -> None:
     ap.add_argument("--set-secs", type=float, default=3.0)
     ap.add_argument("--hold", action="store_true", help="stay in INITIAL until --start-file appears")
     ap.add_argument("--start-file", default="", help="with --hold: start the match once this file exists")
-    ap.add_argument("--gc-host", default="127.0.0.1", help="where to send v20 (the gc_translate relay)")
+    ap.add_argument("--gc-host", default="127.0.0.1", help="where to send v20 (the brain's game_controller_node)")
     ap.add_argument("--gc-port", type=int, default=3838)
     ap.add_argument("--status", default="", help="write a JSON status line here every packet")
     ap.add_argument("--exit-when-finished", action="store_true")
