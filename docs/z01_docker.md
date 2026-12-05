@@ -12,6 +12,84 @@ It runs in a ROS 2 Humble container next to soccerSim. soccerSim adds three thin
 
 The plan and milestones are in [z01_option_a.md](z01_option_a.md); the translator is in [gc_translator.md](gc_translator.md).
 
+## From scratch
+
+The steps below are the whole setup on a fresh Ubuntu x86_64 machine. They use the default layout, everything under `~/GitHub/Robotedge`, which is where the scripts look.
+
+### 0. Prerequisites
+- **Docker**, usable without sudo: your user must be in the `docker` group.
+- **[pixi](https://pixi.sh)**, for soccerSim's environment.
+- **Optional:** an NVIDIA GPU with the normal host driver, for a smooth MuJoCo window. No NVIDIA container toolkit is needed. Without a GPU, use `Z01_GPU=0 docker/z01/z01.sh start` in step 4 for software rendering.
+- **Disk and memory:** about 10 GB of disk (the image is about 5 GB); a 3v3 match uses about 10 CPU cores and 2 GB of RAM.
+- No ROS install on the host: the ROS side runs in the container.
+
+### 1. Clone the repos
+```bash
+mkdir -p ~/GitHub/Robotedge && cd ~/GitHub/Robotedge
+git clone https://github.com/johnnytan5/soccerSim.git
+git clone https://github.com/Zvalley-Robotics/zl_robocup_sim.git
+git clone https://github.com/Zvalley-Robotics/zl_robocup_brain_demo.git                          # team A's brain
+git clone https://github.com/Zvalley-Robotics/zl_robocup_brain_demo.git zl_robocup_brain_demo_b   # team B's brain (head-to-heads)
+git clone https://github.com/Zvalley-Robotics/zl_robot_lite_public.git                            # the runtime's signing key
+```
+
+### 2. Download Zoomlion's control runtime
+This is a closed, signed release.
+```bash
+mkdir -p ~/.cache/zl_robot/1.2.26 && cd ~/.cache/zl_robot/1.2.26
+gh release download v1.2.26 -R Zvalley-Robotics/zl_robot_lite_public -p 'zl_robot-1.2.26-linux-amd64.tar.gz*'
+sha256sum -c zl_robot-1.2.26-linux-amd64.tar.gz.sha256
+mkdir x && tar -xzf zl_robot-1.2.26-linux-amd64.tar.gz -C x
+```
+- Without `gh`, download the same three files by hand from the [v1.2.26 release page](https://github.com/Zvalley-Robotics/zl_robot_lite_public/releases).
+- Their README also shows an Ed25519 signature check, using `signing/public_key.key` from `zl_robot_lite_public`.
+- Their licence forbids modifying or reverse-engineering this runtime and training on its model weights. This setup only runs it as shipped.
+
+### 3. soccerSim environment
+```bash
+cd ~/GitHub/Robotedge/soccerSim
+pixi install
+```
+
+### 4. Container and workspaces (one time)
+```bash
+docker/z01/z01.sh image       # ROS 2 Humble image with their dependencies, a few minutes
+docker/z01/z01.sh start       # run from the desktop session that should show the MuJoCo window
+docker/z01/z01.sh build-ws    # builds both brains, applies our robot-placement patch to their sim, builds the sim
+docker/z01/z01.sh sim doctor  # should report 0 errors
+```
+`build-ws` leaves our patch as uncommitted changes in your `zl_robocup_sim` checkout (see "One-time setup").
+
+### 5. Run a match from the launcher
+```bash
+pixi run launch               # opens the Control Centre in the browser
+```
+1. On the **Launch** tab, click the preset **"Z01 3v3 head-to-head"**. It sets the home brain to `zl_robocup_brain_demo`, the away brain to `zl_robocup_brain_demo_b`, and the MuJoCo viewer on.
+2. Click **Launch**. The first launch takes about a minute while the brains build and the robots stand up, then their MuJoCo window opens.
+3. On the **Control** tab:
+   - the map is live;
+   - the Ball, Shot and Robot tools place things by clicking or dragging on the map;
+   - "Robot to a sideline spot" resets a robot;
+   - the referee buttons control the match (see "Launcher: Control tab").
+4. Click **Stop** when done. The match recording is saved in `results/z01/` (see "Analysis").
+
+The same match without the launcher:
+```bash
+python3 docker/z01/z01_match.py --brain-b ~/GitHub/Robotedge/zl_robocup_brain_demo_b --half-minutes 5 --matches 3 --viewer --tag ab
+pixi run python scripts/game_stats.py results/z01/ab_*.trace.jsonl
+```
+
+### 6. Test your own brain changes
+- Edit `zl_robocup_brain_demo_b`, ideally on a branch, and keep `zl_robocup_brain_demo` as the unchanged baseline. Then play head-to-heads.
+- XML and YAML edits need no rebuild; C++ changes are rebuilt automatically at the next launch.
+- Home has dominated every match so far with identical brains, so also play the swapped pairing before concluding anything (see "Testing brain changes").
+
+### If something goes wrong
+- **Black or missing MuJoCo window:** the display and GPU settings are only applied when the container is created. Run `docker/z01/z01.sh stop && docker/z01/z01.sh start` from the desktop session that should show it (see "Watching in 3D").
+- **A brain folder somewhere else:** it must sit under `~/GitHub/Robotedge`, or move that folder with `Z01_ROBOTEDGE=/other/path` (set it for both `start` and the launcher).
+- **A brain moved from another path:** the build cache is tied to the old path, so `build-brain` rebuilds it from scratch, which takes a few minutes.
+- **"Permission denied" on `docker/z01/z01.sh`:** an old checkout lost the executable bit. Run `chmod +x docker/z01/*.sh docker/z01/*.py`.
+
 ## One-time setup
 
 ```
