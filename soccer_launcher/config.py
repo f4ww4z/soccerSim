@@ -17,8 +17,6 @@ MATCH_MODES = ("quick", "full")
 # mujoco: soccerSim's MuJoCo physics (+ viewer window);
 # z01: Zoomlion's own sim + control runtime + brain in a docker container (docker/z01/z01_match.py)
 SIMULATORS = ("mujoco", "z01")
-Z01_REFEREES = ("soccersim", "zl")  # whose referee drives their stack: soccerSim's GameController or their UI
-Z01_GC_VERSIONS = ("v20", "v12")  # what their GC node speaks: v20 via the translator, or v12 natively
 Z01_MAX_PER_TEAM = 3  # their sim has 6 robots
 GOALKEEPER_ID = 1  # brain forces this player id to be the keeper whatever `role` says
 DEFAULT_DOMAIN_BASE = 70  # match runs use one ROS domain per robot, counting up from here
@@ -36,8 +34,6 @@ class LaunchConfig:
     tree: str = "game.xml"
     match_mode: str = "quick"  # quick: scripted referee, soccer mode; full: real match procedure
     simulator: str = "mujoco"
-    z01_referee: str = "soccersim"
-    z01_gc_version: str = "v20"
     viewer: bool = True  # mujoco only: open the 3D viewer window
     graphics: str = "gpu"  # viewer window: your graphics card, or "cpu" = Mesa software rendering (Linux only)
     # Match: a roster of {team: home|away, player_id, role} plays a whole game (empty = the single robot above)
@@ -90,10 +86,6 @@ class LaunchConfig:
             errs.append(f"tree must be one of {', '.join(TREES)}")
         if self.match_mode not in MATCH_MODES:
             errs.append("match mode must be quick or full")
-        if self.z01_referee not in Z01_REFEREES:
-            errs.append("Z01 referee must be soccersim or zl")
-        if self.z01_gc_version not in Z01_GC_VERSIONS:
-            errs.append("Z01 GC version must be v20 or v12")
         if self.ball_detector not in DETECTORS:
             errs.append(f"ball detector must be one of {', '.join(DETECTORS)}")
         if self.graphics not in GRAPHICS:
@@ -230,14 +222,14 @@ PRESETS: tuple[Preset, ...] = (
     Preset("Team vs team (5v5)", "Full match: 2 teams of 5, referee, two halves",
            _match(_players((1, 2, 3, 4, 5), (1, 2, 3, 4, 5)))),
     Preset("Z01 3v3 (Zoomlion stack, docker)",
-           "Zoomlion's Z01 sim, control runtime and brain in the Humble container; soccerSim's GameController drives "
-           "it as a v20 GC through the v20->v12 translator. Two 10-minute halves; trace in results/z01.",
+           "Zoomlion's Z01 sim, control runtime and public zl_robocup_brain_demo on both teams, in the Humble "
+           "container; soccerSim's GameController referees over v20. Two 10-minute halves; trace in results/z01.",
            _match(_players((1, 2, 3), (1, 2, 3)), simulator="z01", half_minutes=10.0, continuous=False)),
-    Preset("Z01 3v3 head-to-head (brain B = zl_robocup_brain_demo_b)",
-           "Two zl_robocup_brain_demo checkouts against each other in the Z01 stack: home runs the default "
-           "~/GitHub/Robotedge/zl_robocup_brain_demo, away runs ~/GitHub/Robotedge/zl_robocup_brain_demo_b.",
+    Preset("Z01 3v3 fork vs the demo",
+           "A fork of zl_robocup_brain_demo (e.g. your team's robot code) at home against the public demo away. "
+           "Set the home brain folder to your fork (~/GitHub/Robotedge/my_brain_fork is a placeholder).",
            _match(_players((1, 2, 3), (1, 2, 3)), simulator="z01", half_minutes=10.0, continuous=False,
-                  away_brain_root="~/GitHub/Robotedge/zl_robocup_brain_demo_b")),
+                  home_brain_root="~/GitHub/Robotedge/my_brain_fork")),
     Preset("5 robots, no opponents", "One team of 5 on the pitch alone: practise attack and formations",
            _match(_players((1, 2, 3, 4, 5)))),
     Preset("Goalie vs 1 striker", "1 goalie against 1 opponent striker",

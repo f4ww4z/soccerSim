@@ -19,8 +19,6 @@ def test_preset_is_valid():
     (_match(_players((1, 2, 3)), simulator="z01"), "1v1, 2v2 or 3v3"),
     (_match(_players((1, 2, 3), (1, 2, 3)), simulator="z01", continuous=True), "two halves"),
     (LaunchConfig(simulator="z01"), "runs matches"),
-    (dataclasses.replace(PRESET, z01_referee="x"), "Z01 referee"),
-    (dataclasses.replace(PRESET, z01_gc_version="v3"), "Z01 GC version"),
 ])
 def test_invalid(cfg, fragment):
     assert any(fragment in e for e in cfg.validate())
@@ -33,7 +31,7 @@ def test_one_vs_one_is_valid():
 def test_build_command():
     argv, env = command.build_command(PRESET)
     assert argv == ["python3", "docker/z01/z01_match.py", "--players", "3", "--half-minutes", "10", "--matches", "1",
-                    "--referee", "soccersim", "--gc-version", "v20", "--tag", "launcher", "--viewer"]
+                    "--tag", "launcher", "--viewer"]
     assert env == {}
     assert "z01_match.py" in command.render(PRESET)
 
@@ -44,10 +42,11 @@ def test_build_command_headless():
 
 
 def test_from_dict_round_trip():
-    cfg = dataclasses.replace(PRESET, z01_referee="zl", z01_gc_version="v12")
+    cfg = dataclasses.replace(PRESET, home_brain_root="~/GitHub/Robotedge/my_brain_fork")
     back = LaunchConfig.from_dict(cfg.to_dict())
-    assert (back.simulator, back.z01_referee, back.z01_gc_version) == ("z01", "zl", "v12")
-    assert LaunchConfig.from_dict({}).z01_referee == "soccersim"
+    assert (back.simulator, back.home_brain_root) == ("z01", cfg.home_brain_root)
+    # configs saved before the GC translator was dropped still load
+    assert LaunchConfig.from_dict({**cfg.to_dict(), "z01_referee": "zl", "z01_gc_version": "v12"}) == cfg
 
 
 def test_preflight_needs_docker_not_rcap(tmp_path, monkeypatch):
@@ -66,13 +65,8 @@ def test_preflight_needs_docker_not_rcap(tmp_path, monkeypatch):
     assert any("z01_match.py" in c.text for c in preflight.blocking(preflight.run(PRESET, info, True, tmp_path, env={})))
 
 
-HEAD2HEAD = next(p for p in PRESETS if p.name.startswith("Z01 3v3 head-to-head")).config
-
-
-def test_head_to_head_preset_is_valid():
-    assert HEAD2HEAD.simulator == "z01" and HEAD2HEAD.validate() == []
-    assert HEAD2HEAD.home_brain_root == "" and HEAD2HEAD.away_brain_root.endswith("zl_robocup_brain_demo_b")
-    assert HEAD2HEAD.viewer
+def test_no_preset_uses_the_old_demo_copy():
+    assert not any("demo_b" in p.config.home_brain_root + p.config.away_brain_root for p in PRESETS)
 
 
 def test_build_command_brains_and_control_port(tmp_path):

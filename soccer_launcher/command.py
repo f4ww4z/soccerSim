@@ -73,8 +73,7 @@ def build_command(cfg: LaunchConfig, rcap_root: str | None = None, web_port: int
     if cfg.simulator == "z01":  # Zoomlion's stack in docker: none of the RCAP brain/T2 options apply
         n = sum(p.get("team") == "home" for p in cfg.players)
         argv = ["python3", "docker/z01/z01_match.py", "--players", str(n), "--half-minutes", f"{cfg.half_minutes:g}",
-                "--matches", "1", "--referee", cfg.z01_referee, "--gc-version", cfg.z01_gc_version,
-                "--tag", "launcher"] + (["--viewer"] if cfg.viewer else [])
+                "--matches", "1", "--tag", "launcher"] + (["--viewer"] if cfg.viewer else [])
         folders = brains.team_folders(cfg)  # a zl_robocup_brain_demo checkout per team (a = home, b = away)
         for team, flag in (("home", "--brain-a"), ("away", "--brain-b")):
             if team in folders:

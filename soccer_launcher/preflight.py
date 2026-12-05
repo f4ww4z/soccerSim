@@ -1,6 +1,7 @@
 """Checks shown before launch. Each is (level, text); level is "ok", "warn" or "fail" (fail blocks launch)."""
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import socket
@@ -99,7 +100,29 @@ def _z01_checks(cfg: LaunchConfig, root: Path) -> list[Check]:
             else:
                 out.append(Check("ok", f"{team} brain: {folder}"))
         out.append(Check("ok", "Z01 brains are built (incrementally) by z01_match.py at launch"))
+    gc = _z01_gc_check(root, folders)
+    if gc is not None:
+        out.append(gc)
     return out
+
+
+def _z01_gc_check(root: Path, folders: dict[str, str]) -> Check | None:
+    """Both teams read one /soccer/game_controller topic, published by the home brain's game_controller_node, so
+    their GameController messages must match (z01_match.py checks again at launch, once the brains are built)."""
+    try:
+        spec = importlib.util.spec_from_file_location("_z01_match", root / Z01_MATCH)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        home = Path(folders.get("home", str(mod.ZL_BRAIN)))
+        away = Path(folders.get("away", str(mod.ZL_BRAIN)))  # z01_match.py: both default to the public demo
+        if not folders or not all(any(mod.gc_layout(b / mod.GC_MSG_DIR)) for b in (home, away)):
+            return None  # the defaults, or a folder that isn't a checkout (reported above)
+        mod.check_brains(home, away, built=False)
+    except SystemExit as e:
+        return Check("fail", str(e))
+    except Exception:  # noqa: BLE001 - a missing clone is reported elsewhere; z01_match.py checks again at launch
+        return None
+    return Check("ok", f"{home.name} and {away.name} share their GameController messages")
 
 
 def _has_default_route(route_file: str = "/proc/net/route") -> bool:
