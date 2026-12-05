@@ -9,12 +9,12 @@ ROS 2 Humble.
 
 ```
 host (Ubuntu 24.04, no system ROS)
-├── soccerSim (pixi, ROS Kilted)        launcher, GC logic, stats, replays, gc_translate.py
+├── soccerSim (pixi, ROS Kilted)        launcher, GC logic, stats, replays
 └── docker: ros:humble  (--network host, headless by default)
     ├── zl_robocup_sim                  MuJoCo 3.1.1, 6 x Z01, ground-truth relay, domain bridge (DDS domain 10 ↔ 100)
     ├── zl_robot 1.2.26 (/opt/zl_robot) control stack per robot: walk, recovery, t4_kicking, external commands
-    ├── zl_robocup_brain_demo           brain_node x 6 (their tree) — later our brain on their zl_io
-    ├── game_controller_node (port 3840) ← gc_translate.py relay (auto-to-v12) ← GC on :3838 (v20 or v12)
+    ├── zl_robocup_brain_demo (or fork) brain_node x 6 (their tree); team A may be a team's fork
+    ├── brain/game_controller_node      the brain's own receiver on :3838 (v20 or v12) ← soccerSim's GC (v20)
     └── z01_policy_bridge (ours)        our trap / kick ONNX → /<robot>/external/desired_commands
 ```
 
@@ -25,9 +25,9 @@ Inputs we already have:
 
 ## Milestones
 
-**M0: GC translator (done on this branch).** `soccer_sim/gc_translate.py` with `relay`, `sniff` and `send`;
-see [gc_translator.md](gc_translator.md). It decouples us from the GC version question: `auto-to-v12` accepts
-either version.
+**M0: GC version (settled by Zoomlion).** We first wrote a v20 → v12 translator for their v12-only brain. Their
+2026-12-05 update (`114ce43`) gave the brain its own receiver for both versions and v20 messages, so the translator
+was dropped: soccerSim's GC sends v20 straight to `brain/game_controller_node`.
 
 **M1: container + 1v1.**
 - `docker/z01/Dockerfile` from `ros:humble`. It needs:
@@ -47,8 +47,7 @@ either version.
 - that a whole game plays out through kickoff, goals, out-of-bounds restarts and both halves.
 
 **M3: modern GC path.**
-- Feed their brain through `gc_translate.py relay --mode auto-to-v12`, with their node moved to port 3840.
-- First drive it from `gc_translate.py send` (scripted states), then from a real v20 GC:
+- Feed their brain v20 on 3838, through the brain's own `game_controller_node` (their sim's v12 node is left off):
   - A small node in the container runs soccerSim's `GameController` (`soccer_sim/game_controller.py`, pure
     Python) on their ground-truth ball topic (`/sim/ball_pose`). It emits v20 UDP, so soccerSim's referee rules,
     clock and restarts drive the match.
@@ -71,7 +70,7 @@ The brain triggers it the way their brain triggers `t4_kicking` (an intent, then
 - Batch matches like `batch_matches.py`.
 
 ## Decisions still open
-- **GC version at the competition.** Unknown; the translator's auto modes cover both, and `sniff` at the venue tells us.
+- **GC version at the competition.** Unknown, and no longer blocking: the brain's receiver takes v20 and v12.
 - **Which brain we field.** Either their brain plus our trap/pass behaviours, or our RCAP brain ported onto their
   `zl_io` topics. To decide after M2, once we have seen their brain play 3v3.
 - **Licence.** The runtime's EULA forbids modifying or reverse-engineering it and using its weights for training.
